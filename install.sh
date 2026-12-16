@@ -114,8 +114,8 @@ install_dependencies() {
   if [ "${#missing[@]}" -gt 0 ]; then
     info "Installing base packages (curl, openssl, openssh-client, ca-certificates)..."
     export DEBIAN_FRONTEND=noninteractive
-    apt-get update -qq
-    apt-get install -y -qq curl openssl openssh-client ca-certificates
+    apt-get -o DPkg::Lock::Timeout=120 update -qq
+    apt-get -o DPkg::Lock::Timeout=120 install -y -qq curl openssl openssh-client ca-certificates
   fi
 }
 
@@ -129,8 +129,8 @@ install_docker() {
     if command -v apt-get >/dev/null 2>&1; then
       info "Installing docker-compose-plugin..."
       export DEBIAN_FRONTEND=noninteractive
-      apt-get update -qq
-      apt-get install -y -qq docker-compose-plugin
+      apt-get -o DPkg::Lock::Timeout=120 update -qq
+      apt-get -o DPkg::Lock::Timeout=120 install -y -qq docker-compose-plugin
     else
       fail "Docker Compose v2 plugin is required."
     fi
@@ -159,21 +159,37 @@ generate_fernet_key() {
   openssl rand 32 | base64 | tr '+/' '-_' | tr -d '\n'
 }
 
+resolve_machine_id_file() {
+  for f in /etc/machine-id /var/lib/dbus/machine-id /sys/class/dmi/id/product_uuid; do
+    if [ -f "$f" ] && [ -r "$f" ] && [ -s "$f" ]; then
+      printf '%s' "$f"
+      return
+    fi
+  done
+  printf ''
+}
+
 write_compose_file() {
-  cat > "$DEPLOY_DIR/docker-compose.yml" <<'EOF'
+  local mid_file
+  mid_file="$(resolve_machine_id_file)"
+  local mid_mount=""
+  if [ -n "$mid_file" ]; then
+    mid_mount="      - ${mid_file}:/host-machine-id:ro"
+  fi
+  cat > "$DEPLOY_DIR/docker-compose.yml" <<EOF
 services:
   controller:
-    image: ${LYCC_IMAGE:-ghcr.io/h5-h5/lycc-controller:latest}
+    image: \${LYCC_IMAGE:-ghcr.io/h5-h5/lycc-controller:latest}
     container_name: lycc-ip-rotator
     restart: unless-stopped
     env_file:
       - ../controller/.env
     ports:
-      - "${API_PORT:-8080}:8080"
+      - "\${API_PORT:-8080}:8080"
     volumes:
       - ./data:/app/data
       - ./ssh_keys:/app/ssh_keys:ro
-      - /etc/machine-id:/host-machine-id:ro
+${mid_mount}
     environment:
       API_PORT: 8080
       DATABASE_URL: sqlite+aiosqlite:////app/data/controller.db
